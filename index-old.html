@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+        <title>Mac Brightness</title>
+    </head>
+
+    <body style="margin: 15px; background-color: black; color: wheat; overflow: hidden">
+        <script>
+            const { spawn } = require('child_process')
+            const { ipcRenderer } = require('electron')
+            const path = require('path')
+            const ddcctl = path.join(__dirname, 'ddcctl')
+
+            spawn(ddcctl, ['-d', '1'])
+                .stdout
+                .on('data', data => {
+                    const numDisplays = +data
+                        .toString()
+                        .split('\n')
+                        .find(line => line.includes('found') && line.includes('external display'))
+                        .split(' ')[2]
+
+                    ipcRenderer.send('change-height', numDisplays)
+
+                    init(numDisplays)
+                })
+
+            const init = numDisplays => {
+                for (let i = 0; i < numDisplays; i++) {
+                    const index = i + 1
+                    const template = `
+                        <input class="slider" data-display="${index}" type="range" value="0" step="1" style="width: 100%">
+
+                        <div style="text-align: center; font-family: monospace; position: relative;">
+                            <span class="value" data-display="${index}">0</span>
+
+                            ${i === numDisplays -1 ? `<span id="timeout" style="right: 0; position: absolute; opacity: 0.5"></span>` : ''}
+                        </div>
+
+                        <br>
+                    `
+
+                    document.body.innerHTML += template
+                }
+
+                for (let i = 0; i < numDisplays; i++) {
+                    const index = i + 1
+
+                    const range = document.querySelector(`.slider[data-display="${index}"]`)
+                    const valueText = document.querySelector(`.value[data-display="${index}"]`)
+                    
+                    const setValue = value => {
+                        valueText.textContent = value
+                        spawn(ddcctl, ['-d', index, '-b', value])
+                        range.value = value
+                    }
+
+                    range.addEventListener('input', event => {
+                        setValue(event.target.value)
+                        window.localStorage.setItem(`brightness-display-${index}`, event.target.value)
+                    })
+    
+                    const lastValue = window.localStorage.getItem(`brightness-display-${index}`)
+                    if (lastValue !== null && !isNaN(+lastValue))
+                        setValue(lastValue)
+                }
+
+                const timeoutText = document.querySelector('#timeout')
+                let textTimeout
+                document.querySelector('body').addEventListener('mouseleave', event => {
+                    timeoutText.textContent = 500
+
+                    textTimeout = setInterval(() => {
+                        timeoutText.textContent -= 1
+                        if (timeoutText.textContent <= 0) {
+                            clearInterval(textTimeout)
+                            timeoutText.textContent = ''
+                            ipcRenderer.send('hide-window')
+                        }
+                    }, 1)
+                })
+
+                document.querySelector('body').addEventListener('mouseenter', event => {
+                    clearInterval(textTimeout)
+                    timeoutText.textContent = 500
+                })
+            }
+        </script>
+    </body>
+</html>

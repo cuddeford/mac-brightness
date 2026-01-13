@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+        <title>Mac Brightness</title>
+    </head>
+
+    <body style="margin: 15px; background-color: black; color: white; overflow: hidden; opacity: 1">
+        <script>
+            const { spawn } = require('child_process')
+            const { ipcRenderer } = require('electron')
+            const path = require('path')
+            const m1ddc = path.join(__dirname, 'm1ddc')
+
+            spawn(m1ddc, ['display', 'list'])
+                .stdout
+                .on('data', data => {
+                    // const numDisplays = +data
+                    //     .toString()
+                    //     .split('\n')
+                    //     .length
+
+                    const numDisplays = 1
+                    ipcRenderer.send('change-height', numDisplays)
+
+                    init(numDisplays)
+                })
+
+            const init = numDisplays => {
+                for (let i = 0; i < numDisplays; i++) {
+                    const index = i + 1
+                    const template = `
+                        <input class="slider" data-display="${index}" type="range" value="0" step="1" style="
+                            /* width: 100%; */
+                            width: 66%;
+                            transform: scale(1.5) translateX(30px);
+                        ">
+
+                        <div style="text-align: center; font-family: monospace; position: relative;">
+                            <span class="min-btn" data-display="${index}" style="float: left; border: 0px solid red; padding: 0 5px; border-radius: 5px; background-color: #444">0</span>
+                            <span class="value" data-display="${index}" style="">0</span>
+                            <span class="max-btn" data-display="${index}" style="float: right; border: 0px solid green; padding: 0 5px; border-radius: 5px; background-color: #444">100</span>
+
+                            ${i === numDisplays - 1 ? `<span id="timeout" style="right: 0; position: absolute; opacity: 0.5; display: none"></span>` : ''}
+                        </div>
+
+                        <br>
+                    `
+
+                    document.body.innerHTML += template
+                }
+
+                for (let i = 0; i < numDisplays; i++) {
+                    const index = i + 1
+
+                    const range = document.querySelector(`.slider[data-display="${index}"]`)
+                    const minBtn = document.querySelector(`.min-btn[data-display="${index}"]`)
+                    const maxBtn = document.querySelector(`.max-btn[data-display="${index}"]`)
+                    const valueText = document.querySelector(`.value[data-display="${index}"]`)
+
+                    const setValue = value => {
+                        valueText.textContent = value
+                        spawn(m1ddc, ['display', index, 'set', 'luminance', value])
+                        range.value = value
+                        window.localStorage.setItem(`brightness-display-${index}`, value)
+                    }
+
+                    range.addEventListener('input', event => {
+                        setValue(event.target.value)
+                    })
+
+                    range.addEventListener('wheel', event => {
+                        if (event.deltaY === 0) {
+                            return
+                        }
+
+                        const currentAmount = parseInt(valueText.textContent)
+                        const SINGLE_SCROLL = 3.478473237876752
+                        const scaleFactor = 0.25
+                        let magnitude = parseInt(event.deltaY / SINGLE_SCROLL) * scaleFactor
+                        if (Math.abs(magnitude) < 1 && magnitude !== 0) {
+                            magnitude = Math.sign(magnitude)
+                        }
+                        const newValue = currentAmount - magnitude
+
+                        // limit range to 0 - 100
+                        const newAmount = parseInt(Math.min(Math.max(newValue, 0), 100))
+                        if (newAmount === currentAmount) {
+                            return
+                        }
+
+                        setValue(newAmount)
+                    })
+
+                    minBtn.addEventListener('click', () => {
+                        setValue(0)
+                    })
+
+                    maxBtn.addEventListener('click', () => {
+                        setValue(100)
+                    })
+
+                    const lastValue = window.localStorage.getItem(`brightness-display-${index}`)
+                    if (lastValue !== null && !isNaN(+lastValue)) {
+                        setValue(lastValue)
+                    }
+                }
+
+                const timeoutText = document.querySelector('#timeout')
+                let textTimeout, textTimeout2
+                const fadeTimeMs = 500
+                const fadeTimeNumEvents = fadeTimeMs / 4
+                document.querySelector('body').addEventListener('mouseleave', event => {
+                    timeoutText.textContent = fadeTimeNumEvents
+
+                    // delay before fading to persist the window briefly
+                    textTimeout2 = setTimeout(() => {
+                        textTimeout = setInterval(() => {
+                            timeoutText.textContent -= 1
+                            ipcRenderer.send('opacity-decrement', fadeTimeNumEvents)
+                            if (timeoutText.textContent <= 0) {
+                                clearInterval(textTimeout)
+                                timeoutText.textContent = ''
+                                ipcRenderer.send('hide-window')
+                            }
+                        }, 1)
+                    }, 500)
+                })
+
+                document.querySelector('body').addEventListener('mouseenter', event => {
+                    clearInterval(textTimeout)
+                    clearInterval(textTimeout2)
+                    timeoutText.textContent = fadeTimeNumEvents
+                    ipcRenderer.send('opacity-full')
+                })
+            }
+        </script>
+    </body>
+</html>
